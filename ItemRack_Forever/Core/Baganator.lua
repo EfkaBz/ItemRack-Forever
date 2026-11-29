@@ -35,38 +35,59 @@ local function carriedItems()
   return items
 end
 
--- like ItemRack equipping a set: the exact item first, then any with the same item ID
+-- item ID + enchant + gems: identifies a copy even when other link fields changed
+local function enhKey(id)
+  local itemID, enchant, g1, g2, g3 = ItemRack.GetEnhancements(id)
+  return (itemID or 0) .. ":" .. (enchant or 0) .. ":" .. (g1 or 0) .. ":" .. (g2 or 0) .. ":" .. (g3 or 0)
+end
+
+-- like ItemRack equipping a set: the exact item first, then the same enchant/gems, then
+-- any with the same item ID. The passes run over all sets at once, so a set falling back
+-- on "same item ID" never takes a copy that another set holds as its own exact item
+-- (two copies of one item with different enchants, one per set).
 local function rebuild()
   dirty = false
   wipe(guidToSets)
   wipe(setNames)
   local items = carriedItems()
+  for _, item in ipairs(items) do item.enh = enhKey(item.id) end
+  local sets = {}
   for name, set in pairs(ItemRackUser and ItemRackUser.Sets or {}) do
     if name:sub(1, 1) ~= "~" and set.equip then
       setNames[#setNames + 1] = name
-      local info = { name = name, iconTexture = set.icon }
-      local used = {}
-      local pending = {}
+      local s = { info = { name = name, iconTexture = set.icon }, used = {}, pending = {} }
       for _, ref in pairs(set.equip) do
-        if ref and ref ~= 0 then pending[#pending + 1] = ItemRack.UpdateIRString(ref) end
+        if ref and ref ~= 0 then
+          local id = ItemRack.UpdateIRString(ref)
+          s.pending[#s.pending + 1] = { id = id, enh = enhKey(id), base = ItemRack.GetIRString(id, true) }
+        end
       end
-      local function take(match)
-        for i = #pending, 1, -1 do
-          for _, item in ipairs(items) do
-            if not used[item.guid] and match(item, pending[i]) then
-              used[item.guid] = true
-              guidToSets[item.guid] = guidToSets[item.guid] or {}
-              table.insert(guidToSets[item.guid], info)
-              table.remove(pending, i)
-              break
-            end
+      sets[#sets + 1] = s
+    end
+  end
+  table.sort(sets, function(a, b) return a.info.name < b.info.name end)
+  local claimed = {} -- copies some set holds as its exact (or same enchant) item
+  local function take(match, avoidClaimed, claim)
+    for _, s in ipairs(sets) do
+      for i = #s.pending, 1, -1 do
+        local ref = s.pending[i]
+        for _, item in ipairs(items) do
+          if not s.used[item.guid] and not (avoidClaimed and claimed[item.guid]) and match(item, ref) then
+            s.used[item.guid] = true
+            if claim then claimed[item.guid] = true end
+            guidToSets[item.guid] = guidToSets[item.guid] or {}
+            table.insert(guidToSets[item.guid], s.info)
+            table.remove(s.pending, i)
+            break
           end
         end
       end
-      take(function(item, ref) return item.id == ref end)
-      take(function(item, ref) return item.base == ItemRack.GetIRString(ref, true) end)
     end
   end
+  take(function(item, ref) return item.id == ref.id end, false, true)
+  take(function(item, ref) return item.enh == ref.enh end, false, true)
+  take(function(item, ref) return item.base == ref.base end, true)
+  take(function(item, ref) return item.base == ref.base end, false)
   for _, list in pairs(guidToSets) do
     table.sort(list, function(a, b) return a.name < b.name end)
   end
