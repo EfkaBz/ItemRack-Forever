@@ -445,6 +445,7 @@ function ItemRack.OnPlayerLogin()
   ItemRack.InitBroker()
   ItemRack.SetSetBindings()
   ItemRack.UpdateCurrentSet()
+  ItemRack.InitVersion()
 end
 
 function ItemRack.OnPlayerLogout()
@@ -1510,7 +1511,10 @@ function ItemRack.SlashHandler(arg1)
   end
 
   arg1 = string.lower(arg1):gsub("^%s+", ""):gsub("%s+$", "")
-  if arg1 == "reset" then
+  local versionArg = string.match(arg1, "^version%s*(%a*)$")
+  if versionArg then
+    ItemRack.VersionCommand(versionArg)
+  elseif arg1 == "reset" then
     ItemRack.ResetButtons()
   elseif arg1 == "reset everything" then
     ItemRack.ResetEverything()
@@ -1548,6 +1552,7 @@ function ItemRack.SlashHandler(arg1)
     ItemRack.Print(L["/itemrack toggle set name[, second set] : toggles that set."])
     ItemRack.Print(L["/itemrack spec 1|2 : switches spec."])
     ItemRack.Print(L["/itemrack lock/unlock : locks/unlocks the buttons."])
+    ItemRack.Print(L["/itemrack version [on|off] : version and new version alert."])
     ItemRack.Print(L["/itemrack reset : removes the buttons and resets their settings."])
     ItemRack.Print(L["/itemrack reset everything : wipes ItemRack to its default state."])
   end

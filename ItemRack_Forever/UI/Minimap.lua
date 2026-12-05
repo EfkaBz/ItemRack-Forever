@@ -37,7 +37,29 @@ function ItemRack.InitBroker()
   LDBIcon:Register("ItemRack", ItemRack.Broker, ItemRackSettings.minimap)
   stockLook()
   ItemRack.ShowMinimap()
+  ItemRack.AddToCompartment()
   ItemRack.UpdateCurrentSet()
+end
+
+-- entry in the game's addon menu (top right of the minimap), there even with the minimap
+-- button hidden: a click opens the options window
+function ItemRack.AddToCompartment()
+  if ItemRack.compartment or not (AddonCompartmentFrame and AddonCompartmentFrame.RegisterAddon) then return end
+  ItemRack.compartment = {
+    text = "ItemRack (Forever)",
+    icon = ItemRack.ICON,
+    notCheckable = true,
+    registerForAnyClick = true,
+    func = function() ItemRack.ToggleOptions() end,
+    funcOnEnter = function(button)
+      GameTooltip:SetOwner(button, "ANCHOR_LEFT")
+      GameTooltip:AddLine("ItemRack (Forever)", 0.95, 0.77, 0.36)
+      GameTooltip:AddLine(L["Click: Open options"], .8, .8, .8, 1)
+      GameTooltip:Show()
+    end,
+    funcOnLeave = function() GameTooltip:Hide() end,
+  }
+  AddonCompartmentFrame:RegisterAddon(ItemRack.compartment)
 end
 
 function ItemRack.ShowMinimap()

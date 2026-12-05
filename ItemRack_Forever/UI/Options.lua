@@ -2531,3 +2531,53 @@ ItemRack.OptOnSettingsChanged = function()
   Opt.InitializeSliders()
   Opt.ListScrollFrameUpdate()
 end
+
+--[[ Entry in the game's options (Esc > Options > AddOns) ]]--------------------------------
+-- opens our window, so the minimap button can stay hidden
+
+local function closeGameSettings()
+  if SettingsPanel and SettingsPanel:IsShown() then HideUIPanel(SettingsPanel) end
+  if InterfaceOptionsFrame and InterfaceOptionsFrame:IsShown() then HideUIPanel(InterfaceOptionsFrame) end
+  if GameMenuFrame and GameMenuFrame:IsShown() then HideUIPanel(GameMenuFrame) end
+end
+
+local function buildSettingsPanel(panel)
+  local icon = panel:CreateTexture(nil, "ARTWORK")
+  icon:SetSize(40, 40)
+  icon:SetPoint("TOPLEFT", 16, -16)
+  icon:SetTexture(ItemRack.ICON)
+  local title = S.Text(panel, 18, "gold")
+  title:SetPoint("LEFT", icon, "RIGHT", 12, 6)
+  title:SetText("ItemRack (Forever)")
+  title:SetTextColor(0.95, 0.77, 0.36)
+  local version = S.Text(panel, 10, "muted")
+  version:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -3)
+  version:SetText("v" .. (ItemRack.Version or "?"))
+
+  local hint = S.Text(panel, 12, "text")
+  hint:SetPoint("TOPLEFT", icon, "BOTTOMLEFT", 0, -18)
+  hint:SetPoint("RIGHT", panel, "RIGHT", -16, 0)
+  hint:SetJustifyH("LEFT")
+  hint:SetText(L["All settings are in the addon window. You can also open it with /itemrack."])
+
+  local open = S.Button(panel, L["Open ItemRack"], 200, 26, function()
+    closeGameSettings()
+    ItemRack.ToggleOptions(true)
+  end, true)
+  open:SetPoint("TOPLEFT", hint, "BOTTOMLEFT", 0, -14)
+end
+
+local function registerSettings()
+  local panel = CreateFrame("Frame")
+  panel.name = "ItemRack (Forever)"
+  panel:SetScript("OnShow", function(self)
+    if not self.built then self.built = true; buildSettingsPanel(self) end -- built late: language loaded
+  end)
+  if Settings and Settings.RegisterCanvasLayoutCategory and Settings.RegisterAddOnCategory then
+    local category = Settings.RegisterCanvasLayoutCategory(panel, panel.name)
+    Settings.RegisterAddOnCategory(category)
+  elseif InterfaceOptions_AddCategory then
+    InterfaceOptions_AddCategory(panel)
+  end
+end
+registerSettings()

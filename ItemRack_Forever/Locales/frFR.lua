@@ -297,3 +297,13 @@ L["Later"] = "Plus tard"
 L["The language changes once the interface is reloaded.\nReload now?"] = "La langue change au rechargement de l'interface.\nRecharger maintenant ?"
 L["Could not switch spec automatically: switch it in the talent window."] = "Impossible de changer de spé automatiquement : changez-la dans la fenêtre des talents."
 L["Type /itemrack specinfo and send the result to the author."] = "Tapez /itemrack specinfo et envoyez le résultat à l'auteur."
+
+-- version alert, game menus
+L["a new version is available on CurseForge (v%s, you have v%s)."] = "une nouvelle version est disponible sur CurseForge (v%s, vous avez la v%s)."
+L["version %s - new version alert: %s"] = "version %s - alerte de nouvelle version : %s"
+L["|cff00ff00on|r"] = "|cff00ff00activée|r"
+L["|cffff5555off|r"] = "|cffff5555désactivée|r"
+L["/itemrack version [on|off] : version and new version alert."] = "/itemrack version [on|off] : version et alerte de nouvelle version."
+L["Click: Open options"] = "Clic : ouvrir les options"
+L["All settings are in the addon window. You can also open it with /itemrack."] = "Tous les réglages sont dans la fenêtre de l'addon. Vous pouvez aussi l'ouvrir avec /itemrack."
+L["Open ItemRack"] = "Ouvrir ItemRack"
