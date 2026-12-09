@@ -1,7 +1,8 @@
 -- ItemRack Forever: events. A set equips (and optionally unequips) on its own:
 --   Buff   : a buff is on you (or any mount: Anymount)            NotInPVP, NotInPVE, Unequip
 --   Stance : a stance or form (number, or the form's name)        NotInPVP, Unequip
---   Zone   : you are in one of the listed zones or subzones       Unequip
+--   Zone   : you are in one of the listed zones or subzones       AnyPVP, Unequip
+--            (AnyPVP: any battleground or arena counts too, whatever its name)
 --   Script : Lua run on a client event (Trigger); arg1..arg5 are the event's arguments
 -- Definitions are account-wide in ItemRackEvents; which are on and with which set is per
 -- character in ItemRackUser.Events.Enabled / .Set.
@@ -10,14 +11,15 @@ local L = ns.L
 
 -- raise to push changed default events to existing saved data (other versions of ItemRack
 -- may have saved a higher number: theirs are kept)
-ItemRack.EventsVersion = 18
+ItemRack.EventsVersion = 19
 
 ItemRack.DefaultEvents = {
   ["PVP"] = {
-    Type = "Zone", Unequip = 1,
+    Type = "Zone", Unequip = 1, AnyPVP = 1,
     Zones = {
       ["Alterac Valley"] = 1, ["Arathi Basin"] = 1, ["Warsong Gulch"] = 1, ["Eye of the Storm"] = 1,
       ["Ruins of Lordaeron"] = 1, ["Blade's Edge Arena"] = 1, ["Nagrand Arena"] = 1,
+      ["Darkspear Island"] = 1, ["L'Île des Sombrelances"] = 1,
     },
   },
   ["City"] = {
@@ -298,7 +300,7 @@ function ItemRack.ProcessZoneEvent()
     local setname = ItemRackUser.Events.Set[name]
     if ev and ev.Type == "Zone" and setname then
       local zones = ev.Zones or {}
-      local inZone = zones[zone] or zones[subzone]
+      local inZone = zones[zone] or zones[subzone] or (ev.AnyPVP and inPVP())
       if inZone and not ItemRack.IsSetEquipped(setname) then
         table.insert(toEquip, setname)
       elseif not inZone and ev.Unequip and ItemRack.IsSetEquipped(setname) then

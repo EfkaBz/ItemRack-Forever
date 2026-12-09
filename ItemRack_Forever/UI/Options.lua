@@ -1236,6 +1236,7 @@ function Opt.EventListOnEnter(self, row)
     if comment then desc = desc .. "\n" .. comment end
   end
   desc = "|cFFBBBBBB" .. desc
+  if event.AnyPVP then desc = desc .. "\n|cFF888888" .. L["Also in any battleground or arena."] end
   if event.NotInPVP then desc = desc .. "\n|cFF888888" .. L["Except in PVP instances."] end
   if event.Unequip then desc = desc .. "\n|cFF888888" .. L["Unequips when condition ends."] end
   ItemRack.OnTooltip(self, eventName, desc)
@@ -1313,6 +1314,7 @@ function Opt.EventEditClearFrame()
   ItemRackOptEventEditStanceUnequip:SetChecked(false)
   ItemRackOptEventEditStanceNotInPVP:SetChecked(false)
   ItemRackOptEventEditZoneEditBox:SetText("")
+  ItemRackOptEventEditZoneAnyPVP:SetChecked(false)
   ItemRackOptEventEditZoneUnequip:SetChecked(false)
   ItemRackOptEventEditScriptTrigger:SetText("")
   ItemRackOptEventEditScriptEditBox:SetText("")
@@ -1353,6 +1355,7 @@ function Opt.EventEditPopulateFrame()
     ItemRackOptEventEditStanceNotInPVP:SetChecked(event.NotInPVP)
     ItemRackOptEventEditZoneEditBox:SetText(Opt.ConvertZoneTableToList(event.Zones))
     ItemRackOptEventEditZoneEditBox:SetCursorPosition(0)
+    ItemRackOptEventEditZoneAnyPVP:SetChecked(event.AnyPVP)
     ItemRackOptEventEditZoneUnequip:SetChecked(event.Unequip)
     ItemRackOptEventEditScriptTrigger:SetText(event.Trigger or "")
     ItemRackOptEventEditScriptTrigger:SetCursorPosition(0)
@@ -1446,6 +1449,7 @@ function Opt.EventEditSave(override)
     event.NotInPVP = ItemRackOptEventEditStanceNotInPVP:GetChecked() and 1 or nil
   elseif event.Type == "Zone" then
     event.Unequip = ItemRackOptEventEditZoneUnequip:GetChecked() and 1 or nil
+    event.AnyPVP = ItemRackOptEventEditZoneAnyPVP:GetChecked() and 1 or nil
     event.Zones = {}
     Opt.ConvertZoneListToTable(ItemRackOptEventEditZoneEditBox:GetText(), event.Zones)
   elseif event.Type == "Script" then
@@ -2279,9 +2283,11 @@ local function buildEventEdit()
   named(zh, "ItemRackOptEventEditZoneEditBackdrop")
   named(ze, "ItemRackOptEventEditZoneEditBox")
   ze.onChange = validate
-  zh:SetSize(170, 108)
+  zh:SetSize(170, 92)
   zh:SetPoint("TOP", 0, -20)
-  opt(zone, "ItemRackOptEventEditZoneUnequip", L["Unequip on leaving zone"], zh, 0, -6)
+  local zpvp = opt(zone, "ItemRackOptEventEditZoneAnyPVP", L["Any battleground or arena"], zh, 0, -6)
+  tooltip(zpvp, L["Any battleground or arena"], L["Also counts as being in one of the zones while in any battleground or arena, whatever its name."])
+  opt(zone, "ItemRackOptEventEditZoneUnequip", L["Unequip on leaving zone"], zpvp, 0, -6)
 
   -- Script
   local script = kindFrame("Script")
