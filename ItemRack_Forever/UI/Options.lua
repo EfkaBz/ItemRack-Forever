@@ -1952,6 +1952,13 @@ local function buildSets()
   local delete = button(sf, "ItemRackOptSetsDeleteButton", L["Delete"], 55, 26, click)
   delete:SetPoint("TOPRIGHT", bind, "TOPLEFT", -4, 0)
   tooltip(delete, L["Delete Set"], L["Delete this set definition. If you want to remove it from the menu and may want it again in the future, check 'Hide' to the left."])
+  -- (Forever) export / import a set as text
+  local share = button(sf, "ItemRackOptSetsShareButton", L["Share"], 55, 26, function()
+    local setname = ItemRackOptSetsName:GetText()
+    ns.Share.Open(ItemRackUser.Sets[setname] and setname or nil)
+  end)
+  share:SetPoint("TOPRIGHT", save, "TOPLEFT", -4, 0)
+  tooltip(share, L["Share Set"], L["Export the selected set as text to send it to another character or player, or paste the text of a set to import it."])
 
   local current = CreateFrame("Button", "ItemRackOptSetsCurrentSet", sf)
   current:SetSize(36, 36)

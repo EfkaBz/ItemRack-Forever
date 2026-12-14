@@ -1508,6 +1508,12 @@ function ItemRack.SlashHandler(arg1)
     local set = string.match(arg1, "unequip (.+)") or ItemRackUser.CurrentSet
     if set then ItemRack.UnequipSet(set) end
     return
+  elseif string.match(arg1, "^%s*share%f[%A]") or string.match(arg1, "^%s*export%f[%A]") then
+    ItemRack.Share.Command(string.match(arg1, "^%s*%a+%s+(.+)") or "")
+    return
+  elseif string.match(arg1, "^%s*import%s*$") then
+    ItemRack.Share.Open()
+    return
   end
 
   arg1 = string.lower(arg1):gsub("^%s+", ""):gsub("%s+$", "")
@@ -1550,6 +1556,7 @@ function ItemRack.SlashHandler(arg1)
     ItemRack.Print(L["/itemrack equip set name : equips that set."])
     ItemRack.Print(L["/itemrack unequip [set name] : unequips that set (or the current one)."])
     ItemRack.Print(L["/itemrack toggle set name[, second set] : toggles that set."])
+    ItemRack.Print(L["/itemrack share [set name] : exports a set as text, or imports one."])
     ItemRack.Print(L["/itemrack spec 1|2 : switches spec."])
     ItemRack.Print(L["/itemrack lock/unlock : locks/unlocks the buttons."])
     ItemRack.Print(L["/itemrack version [on|off] : version and new version alert."])
