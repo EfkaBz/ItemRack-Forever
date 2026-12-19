@@ -656,11 +656,17 @@ function Opt.OptListCheckButtonOnClick(self)
   elseif v == "CooldownCount" then
     for i in pairs(ItemRackUser.Buttons) do
       local t = _G["ItemRackButton" .. i .. "Time"]
-      if t then t:SetText("") end
+      if t then
+        t:SetText("")
+        ItemRack.ShowNativeCountdown(t, false)
+      end
     end
     for i = 1, #ItemRack.Menu do
       local t = _G["ItemRackMenu" .. i .. "Time"]
-      if t then t:SetText("") end
+      if t then
+        t:SetText("")
+        ItemRack.ShowNativeCountdown(t, false)
+      end
     end
     ItemRack.WriteButtonCooldowns()
     ItemRack.WriteMenuCooldowns()

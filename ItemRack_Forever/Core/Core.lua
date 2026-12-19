@@ -187,14 +187,23 @@ function ItemRack.ApplyDefaults()
   local defaults = {
     MenuOnShift = "OFF", MenuOnRight = "OFF", HideOOC = "OFF", HidePetBattle = "ON",
     Notify = "ON", NotifyThirty = "OFF", NotifyChatAlso = "OFF", ShowSetInTooltip = "OFF",
-    ShowTooltips = "ON", TinyTooltips = "OFF", TooltipFollow = "OFF", CooldownCount = "OFF",
-    LargeNumbers = "OFF", AllowEmpty = "ON", HideTradables = "OFF", AllowHidden = "ON",
+    ShowTooltips = "ON", TinyTooltips = "OFF", TooltipFollow = "OFF", CooldownCount = "ON",
+    LargeNumbers = "ON", AllowEmpty = "ON", HideTradables = "OFF", AllowHidden = "ON",
     ShowMinimap = "ON", TrinketMenuMode = "OFF", AnchorOther = "OFF", EquipToggle = "OFF",
     ShowHotKeys = "OFF", Cooldown90 = "OFF", EquipOnSetPick = "OFF", MinimapTooltip = "ON",
     CharacterSheetMenus = "ON", DisableAltClick = "OFF",
   }
   for k, v in pairs(defaults) do
     if S[k] == nil then S[k] = v end
+  end
+  -- cooldown numbers used to be off by default: turned on once for existing settings
+  if not S.CooldownCountShown then
+    S.CooldownCountShown = 1
+    S.CooldownCount = "ON"
+  end
+  if not S.LargeNumbersShown then -- same for the large ones
+    S.LargeNumbersShown = 1
+    S.LargeNumbers = "ON"
   end
   -- the language of the addon: English unless French was chosen in the options
   if S.Language ~= "frFR" then S.Language = "enUS" end

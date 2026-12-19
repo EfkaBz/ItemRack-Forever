@@ -51,6 +51,7 @@ function ItemRack.CreateItemParts(b, name)
   if cd.SetDrawEdge then cd:SetDrawEdge(false) end
   if cd.SetSwipeColor then cd:SetSwipeColor(0, 0, 0, 0.7) end
   if cd.SetHideCountdownNumbers then cd:SetHideCountdownNumbers(true) end
+  if cd.SetMinimumCountdownDuration then pcall(cd.SetMinimumCountdownDuration, cd, 3000) end -- not the global cooldown
 
   local over = CreateFrame("Frame", nil, b) -- above the cooldown swirl
   over:SetAllPoints()
@@ -60,6 +61,7 @@ function ItemRack.CreateItemParts(b, name)
   local time = over:CreateFontString(name .. "Time", "OVERLAY", "NumberFontNormal")
   time:SetJustifyH("CENTER")
   time:SetPoint("BOTTOM", 0, 2)
+  time.cooldown = cd
   local count = over:CreateFontString(name .. "Count", "OVERLAY", "NumberFontNormal")
   count:SetPoint("BOTTOMRIGHT", -2, 2)
   count:SetJustifyH("RIGHT")
@@ -83,7 +85,12 @@ function ItemRack.SetFont(name)
   local time, button = _G[name .. "Time"], _G[name]
   if not time then return end
   time:ClearAllPoints()
-  if ItemRackSettings.LargeNumbers == "ON" then
+  local large = ItemRackSettings.LargeNumbers == "ON"
+  local cd = time.cooldown
+  if cd and cd.SetCountdownFont then
+    pcall(cd.SetCountdownFont, cd, large and "NumberFontNormalLarge" or "NumberFontNormal")
+  end
+  if large then
     time:SetFontObject(NumberFontNormalLarge)
     time:SetTextColor(1, .82, 0)
     time:SetPoint("CENTER", button, "CENTER")
@@ -105,7 +112,8 @@ end
 
 function ItemRack.SetCooldown(cd, start, duration, enable)
   if not cd then return end
-  if CooldownFrame_Set then
+  -- CooldownFrame_Set does math on the values: secret ones go straight to the widget
+  if CooldownFrame_Set and not (ItemRack.IsSecret(start) or ItemRack.IsSecret(duration)) then
     pcall(CooldownFrame_Set, cd, start, duration, enable)
   elseif start and duration then
     pcall(cd.SetCooldown, cd, start, duration)
@@ -617,9 +625,17 @@ function ItemRack.UpdateButtonLocks()
   end
 end
 
+-- the client's own countdown, for the secret cooldowns we can't write ourselves
+function ItemRack.ShowNativeCountdown(where, show)
+  local cd = where and where.cooldown
+  if cd and cd.SetHideCountdownNumbers then cd:SetHideCountdownNumbers(not show) end
+end
+
 -- "12 s", "3 m", "2 h"
 function ItemRack.WriteCooldown(where, start, duration)
   if not where then return end
+  ItemRack.ShowNativeCountdown(where, ItemRackSettings.CooldownCount == "ON"
+    and (ItemRack.IsSecret(start) or ItemRack.IsSecret(duration)))
   start, duration = ItemRack.ReadCooldown(start, duration)
   local remain = duration - (GetTime() - start)
   if start == 0 or ItemRackSettings.CooldownCount == "OFF" or remain <= 0 then
