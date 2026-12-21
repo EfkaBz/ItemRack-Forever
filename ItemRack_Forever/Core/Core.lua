@@ -439,6 +439,7 @@ function ItemRack.InitEventHandlers()
   h.ACTIVE_TALENT_GROUP_CHANGED = function(...)
     ItemRack.SpecChanging = nil
     ItemRack.UpdateClassSpecificStuff(...)
+    ItemRack.OnSpecChanged()
   end
   h.PLAYER_ENTERING_WORLD = ItemRack.OnEnterWorld
   h.PLAYER_LOGOUT = ItemRack.OnPlayerLogout

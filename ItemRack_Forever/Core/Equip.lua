@@ -168,10 +168,13 @@ function ItemRack.IterateSwapList(setname)
   end
 
   local skip
+  local busy = {} -- worn slots this pass already moved: locked until the second pass
   for k = 0, 19 + offset do
     local i = k >= offset and k - offset or k
     if skip or ItemRack.AbortSwap then
       skip = nil
+    elseif swap[k] and busy[i] then
+      -- left for the second pass (ITEM_LOCK_CHANGED), once the slot is free again
     elseif swap[k] then
       if swap[k] == 0 then -- the slot is to be emptied
         local bag, slot = ItemRack.FindSpace()
@@ -229,6 +232,7 @@ function ItemRack.IterateSwapList(setname)
           if freeBag then
             remember(inv)
             ItemRack.MoveItem(inv, nil, freeBag, freeSlot)
+            busy[inv] = true
           else
             ItemRack.AbortSwap = 1
           end
@@ -241,12 +245,43 @@ function ItemRack.IterateSwapList(setname)
   end
 end
 
--- the spec EquipSet put off, now that the set's gear is on (or as on as it gets)
+-- the spec EquipSet put off, now that the set's gear is on (or as on as it gets). The
+-- activation is a cast that blocks every gear move: it waits until no item is moving any
+-- more, or the last ones (often the trinkets, swapped between slots 13 and 14) stay in the bags.
 local function applyPendingSpec(setname)
   local pending = ItemRack.PendingSpec
   if not pending or pending.set ~= setname then return end
   ItemRack.PendingSpec = nil
-  C_Timer.After(0.3, function() ItemRack.ChangeSpecForSet(pending.spec, setname) end)
+  -- once the spec is on, the set is checked again (see ItemRack.OnSpecChanged)
+  ItemRack.SpecSetCheck = { set = setname, spec = pending.spec, time = GetTime() }
+  local tries = 0
+  local function go()
+    tries = tries + 1
+    if (ItemRack.SetSwapping or ItemRack.AnythingLocked() or CursorHasItem()) and tries < 25 then
+      C_Timer.After(0.2, go)
+      return
+    end
+    ItemRack.ChangeSpecForSet(pending.spec, setname)
+  end
+  C_Timer.After(0.3, go)
+end
+
+-- the spec just changed (ACTIVE_TALENT_GROUP_CHANGED): if it was for a set, put back
+-- whatever of the set is missing (an item the cast blocked, or one the game swapped itself)
+function ItemRack.OnSpecChanged()
+  local check = ItemRack.SpecSetCheck
+  if not check then return end
+  if GetTime() - check.time > 60 or tonumber(ItemRack.GetActiveSpec()) ~= check.spec then return end
+  ItemRack.SpecSetCheck = nil
+  local setname = check.set
+  local function verify(again)
+    if not ItemRackUser.Sets[setname] or ItemRack.IsSetEquipped(setname) then return end
+    ItemRack.SetSwapRetryCount = 0
+    ItemRack.SetSwapRetrying = nil
+    ItemRack.EquipSet(setname) -- waits by itself for a cast or a busy item
+    if again then C_Timer.After(1.5, function() verify(false) end) end
+  end
+  C_Timer.After(0.8, function() verify(true) end)
 end
 
 local function findEquippedSet()
@@ -261,6 +296,13 @@ function ItemRack.EndSetSwap(setname)
   if setname then
     -- not fully on (an item was busy)? try again a few times
     if not isInternal(setname) and ItemRackUser.Sets[setname] then
+      -- an item still on its way: look again once it has landed, before deciding
+      if not ItemRack.IsSetEquipped(setname) and ItemRack.AnythingLocked() and (ItemRack.EndSwapWaits or 0) < 15 then
+        ItemRack.EndSwapWaits = (ItemRack.EndSwapWaits or 0) + 1
+        C_Timer.After(0.2, function() ItemRack.EndSetSwap(setname) end)
+        return
+      end
+      ItemRack.EndSwapWaits = 0
       if not ItemRack.IsSetEquipped(setname) and not ItemRack.AnythingLocked() then
         local retryCount = ItemRack.SetSwapRetryCount or 0
         if retryCount < 3 then
