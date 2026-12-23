@@ -66,13 +66,21 @@ local function rebuild()
     end
   end
   table.sort(sets, function(a, b) return a.info.name < b.info.name end)
+  -- the carried items by exact ID, by enchant/gems and by item ID, in bag order
+  local index = { id = {}, enh = {}, base = {} }
+  for _, item in ipairs(items) do
+    for key, byValue in pairs(index) do
+      local value = item[key]
+      byValue[value] = byValue[value] or {}
+      table.insert(byValue[value], item)
+    end
+  end
   local claimed = {} -- copies some set holds as its exact (or same enchant) item
-  local function take(match, avoidClaimed, claim)
+  local function take(key, avoidClaimed, claim)
     for _, s in ipairs(sets) do
       for i = #s.pending, 1, -1 do
-        local ref = s.pending[i]
-        for _, item in ipairs(items) do
-          if not s.used[item.guid] and not (avoidClaimed and claimed[item.guid]) and match(item, ref) then
+        for _, item in ipairs(index[key][s.pending[i][key]] or {}) do
+          if not s.used[item.guid] and not (avoidClaimed and claimed[item.guid]) then
             s.used[item.guid] = true
             if claim then claimed[item.guid] = true end
             guidToSets[item.guid] = guidToSets[item.guid] or {}
@@ -84,20 +92,70 @@ local function rebuild()
       end
     end
   end
-  take(function(item, ref) return item.id == ref.id end, false, true)
-  take(function(item, ref) return item.enh == ref.enh end, false, true)
-  take(function(item, ref) return item.base == ref.base end, true)
-  take(function(item, ref) return item.base == ref.base end, false)
+  take("id", false, true)
+  take("enh", false, true)
+  take("base", true)
+  take("base", false)
   for _, list in pairs(guidToSets) do
     table.sort(list, function(a, b) return a.name < b.name end)
   end
   table.sort(setNames)
 end
 
-local function changed()
-  dirty = true
+-- what Baganator was last told: guid -> its sets, as text
+local told = {}
+local function setsText()
+  local text = {}
+  for guid, list in pairs(guidToSets) do
+    local names = {}
+    for i, info in ipairs(list) do names[i] = info.name .. "\1" .. tostring(info.iconTexture) end
+    text[guid] = table.concat(names, "\2")
+  end
+  return text
+end
+
+local function refresh()
   if Baganator and Baganator.API and Baganator.API.RequestItemButtonsRefresh then
     Baganator.API.RequestItemButtonsRefresh()
+  end
+end
+
+-- sets were saved or deleted
+local function changed()
+  dirty = true
+  refresh()
+end
+
+-- items moved: Baganator redraws the slots that changed by itself. A full refresh (slow) is
+-- only needed when an item gained or lost a set, checked once per burst and out of combat.
+local pending
+local function check()
+  pending = nil
+  if InCombatLockdown() then pending = "combat" return end
+  if dirty then rebuild() end
+  local text, differs = setsText(), false
+  for guid, names in pairs(text) do
+    if told[guid] ~= names then differs = true break end
+  end
+  if not differs then
+    for guid in pairs(told) do
+      if not text[guid] then differs = true break end
+    end
+  end
+  told = text
+  if differs then refresh() end
+end
+
+local function itemsMoved(_, event)
+  if event == "PLAYER_REGEN_ENABLED" then
+    if pending ~= "combat" then return end
+    pending = nil
+  else
+    dirty = true
+  end
+  if not pending then
+    pending = "timer"
+    C_Timer.After(0.5, check)
   end
 end
 
@@ -118,11 +176,11 @@ local function register()
   ItemRack:RegisterExternalEventListener("ITEMRACK_SET_DELETED", changed)
   local watch = CreateFrame("Frame")
   for _, e in ipairs({ "BAG_UPDATE_DELAYED", "PLAYER_EQUIPMENT_CHANGED", "PLAYERBANKSLOTS_CHANGED",
-    "BANKFRAME_OPENED", "BANKFRAME_CLOSED" }) do
+    "BANKFRAME_OPENED", "BANKFRAME_CLOSED", "PLAYER_REGEN_ENABLED" }) do
     pcall(watch.RegisterEvent, watch, e)
   end
   -- the set list is rebuilt the next time Baganator asks (ItemRack.BankOpen is set by then)
-  watch:SetScript("OnEvent", changed)
+  watch:SetScript("OnEvent", itemsMoved)
 end
 
 local loader = CreateFrame("Frame")

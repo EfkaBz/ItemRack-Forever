@@ -468,6 +468,7 @@ function ItemRack.OnEnterWorld(self, event, isLogin, isReload)
     -- first sweep, or Unequip-flagged event sets would be stripped at every login
     ItemRack.EnteredWorld = 1
     ItemRack.RegisterEvents()
+    ItemRack.ForgetItemScans() -- learns the carried items
     C_Timer.After(15, function() ItemRack.SetSetBindings() end)
   end
 end
@@ -530,6 +531,7 @@ end
 
 function ItemRack.OnLeavingCombatOrDeath()
   ItemRack.inCombat = InCombatLockdown()
+  if ItemRack.LearnPending then ItemRack.QueueTimer("LearnKnownItems") end
   if ItemRack.NowCasting then return end
   ItemRack.ProcessCombatQueue()
 end
@@ -781,6 +783,8 @@ function ItemRack.InitCore()
   ItemRack.CreateTimer("LocksChanged", ItemRack.LocksChanged, .2)
   ItemRack.CreateTimer("DelayedCombatQueue", ItemRack.DelayedCombatQueue, .1)
   ItemRack.CreateTimer("ButtonCooldowns", function() ItemRack.UpdateButtonCooldowns() end, .1)
+  ItemRack.CreateTimer("LearnKnownItems", ItemRack.LearnKnownItems, .5)
+  ItemRack.CreateTimer("LearnItems", ItemRack.LearnItems, .05, 1)
   ItemRack.CreateTimer("InventoryChanged", function()
     ItemRack.ForgetItemScans(true) -- equipping binds an item
     ItemRack.OnUnitInventoryChanged(nil, nil, "player")
@@ -1061,7 +1065,7 @@ function ItemRack.FindBankSpace()
   end
 end
 
--- Wearability, read from a hidden tooltip ---------------------------------------------
+-- Wearability, read from the item's tooltip ---------------------------------------------
 local scanTip = CreateFrame("GameTooltip", "ItemRackTooltip", nil, "GameTooltipTemplate")
 scanTip:SetOwner(WorldFrame, "ANCHOR_NONE")
 
@@ -1089,56 +1093,87 @@ end
 -- canWear[id] / soulbound[id] = true or false
 local wearCache, boundCache = {}, {}
 
-local function scanCanWear(bag, slot)
-  scanBagItem(bag, slot)
-  for i = 2, scanTip:NumLines() do
-    local txt = _G["ItemRackTooltipTextLeft" .. i]:GetText() or ""
-    -- red text that isn't durability or a profession requirement: can't be worn
-    if (ItemRack.IsRed("Left" .. i) or ItemRack.IsRed("Right" .. i)) and not string.find(txt, ItemRack.DURABILITY_PATTERN)
-      and not string.match(txt, ItemRack.REQUIRES_PATTERN) then
-      return false
+-- answers go stale (level, skills or binding changed) rather than away: a stale one is
+-- read again when it can be, and still used when it can't
+local wearSeen, boundSeen = {}, {} -- id -> generation of its answer
+local wearGen, boundGen = 1, 1
+
+-- calls fn(leftText, leftIsRed, rightIsRed) for each line under the item's name, until it
+-- returns something. The tooltip data comes without drawing a tooltip: a hidden GameTooltip
+-- runs the tooltip code of every other addon at each scan, which froze the game.
+local function red(color)
+  return color and color.r > .9 and color.g < .2 and color.b < .2
+end
+local function eachLine(bag, slot, last, fn)
+  local data = C_TooltipInfo and C_TooltipInfo.GetBagItem and C_TooltipInfo.GetBagItem(bag, slot)
+  local lines = data and data.lines
+  if lines and lines[1] and lines[1].leftText and lines[1].leftColor then
+    if RETRIEVING_ITEM_INFO and lines[1].leftText == RETRIEVING_ITEM_INFO then error("item not loaded") end
+    for i = 2, math.min(#lines, last or #lines) do
+      local line = lines[i]
+      local result = fn(line.leftText or "", red(line.leftColor), line.rightText and red(line.rightColor))
+      if result ~= nil then return result end
     end
+    return
   end
-  return true
+  scanBagItem(bag, slot)
+  for i = 2, math.min(scanTip:NumLines(), last or math.huge) do
+    local result = fn(_G["ItemRackTooltipTextLeft" .. i]:GetText() or "", ItemRack.IsRed("Left" .. i), ItemRack.IsRed("Right" .. i))
+    if result ~= nil then return result end
+  end
+end
+
+local function wearLine(text, leftRed, rightRed)
+  -- red text that isn't durability or a profession requirement: can't be worn
+  if (leftRed or rightRed) and not string.find(text, ItemRack.DURABILITY_PATTERN)
+    and not string.match(text, ItemRack.REQUIRES_PATTERN) then
+    return false
+  end
+end
+
+local function scanCanWear(bag, slot)
+  return eachLine(bag, slot, nil, wearLine) == nil
+end
+
+local function boundLine(text)
+  if text == ITEM_SOULBOUND or text == ITEM_BIND_QUEST or text == ITEM_CONJURED then return true end
 end
 
 local function scanSoulbound(bag, slot)
-  scanBagItem(bag, slot)
-  for i = 2, 5 do
-    local fs = _G["ItemRackTooltipTextLeft" .. i]
-    local text = fs and fs:GetText()
-    if text == ITEM_SOULBOUND or text == ITEM_BIND_QUEST or text == ITEM_CONJURED then
-      return true
+  return eachLine(bag, slot, 5, boundLine) == true
+end
+
+-- the answers may have changed: they are learned again shortly, once out of combat
+function ItemRack.ForgetItemScans(boundOnly)
+  if not boundOnly then wearGen = wearGen + 1 end
+  boundGen = boundGen + 1
+  ItemRack.LearnPending = true
+  ItemRack.QueueTimer("LearnKnownItems")
+end
+
+function ItemRack.LearnKnownItems()
+  -- (in combat the tooltips can't be read: OnLeavingCombatOrDeath starts this again)
+  if ItemRack.LearnPending and not ItemRack.InCombat() then ItemRack.PopulateKnownItems() end
+end
+
+-- the up-to-date answer, else the scan's, else the stale one, else ifUnknown
+local function cachedScan(cache, seen, gen, scan, bag, slot, ifUnknown)
+  local id = ItemRack.GetID(bag, slot)
+  local known = cache[id]
+  if known ~= nil and seen[id] == gen then return known end
+  if not ItemRack.InCombat() then -- (unreadable in combat: don't even try)
+    local ok, result = pcall(scan, bag, slot)
+    if ok then
+      if id ~= 0 then cache[id], seen[id] = result, gen end
+      return result
     end
   end
-  return false
-end
-
--- forget the answers (level, skills or binding changed); kept in combat, where they
--- can't be read again
-function ItemRack.ForgetItemScans(boundOnly)
-  if ItemRack.InCombat() then return end
-  if not boundOnly then wipe(wearCache) end
-  wipe(boundCache)
-  ItemRack.PopulateKnownItems() -- learns them again
-end
-
--- the cached answer, else the scan's, else ifUnknown (unreadable and never seen)
-local function cachedScan(cache, scan, bag, slot, ifUnknown)
-  local id = ItemRack.GetID(bag, slot)
-  if id ~= 0 and cache[id] ~= nil then return cache[id] end
-  local ok, result = pcall(scan, bag, slot)
-  if ok then
-    if id ~= 0 then cache[id] = result end
-    return result
-  end
-  local known = cache[id]
   if known == nil then return ifUnknown end
   return known
 end
 
 function ItemRack.PlayerCanWear(invslot, bag, slot)
-  if not cachedScan(wearCache, scanCanWear, bag, slot, true) then return nil end
+  if not cachedScan(wearCache, wearSeen, wearGen, scanCanWear, bag, slot, true) then return nil end
   local _, _, itemType = ItemRack.GetInfoByID(ItemRack.GetID(bag, slot))
   if itemType == "INVTYPE_WEAPON" and invslot == 17 and not ItemRack.CanWearOneHandOffHand then
     return nil
@@ -1147,7 +1182,7 @@ function ItemRack.PlayerCanWear(invslot, bag, slot)
 end
 
 function ItemRack.IsSoulbound(bag, slot)
-  return cachedScan(boundCache, scanSoulbound, bag, slot, true) and 1 or nil
+  return cachedScan(boundCache, boundSeen, boundGen, scanSoulbound, bag, slot, true) and 1 or nil
 end
 
 -- .2 seconds after the last ITEM_LOCK_CHANGED
@@ -1162,10 +1197,41 @@ function ItemRack.LocksChanged()
   end
 end
 
+-- the tooltips to read, one at a time (LearnItems) so that no frame has to wait for them
+local toLearn, learnNext = {}, 1
+
+local function needsLearning(id)
+  return wearSeen[id] ~= wearGen or (ItemRackSettings.HideTradables == "ON" and boundSeen[id] ~= boundGen)
+end
+
+-- every .05 seconds: reads the next item still to learn
+function ItemRack.LearnItems()
+  if ItemRack.InCombat() then -- the rest after combat
+    ItemRack.LearnPending = true
+    ItemRack.StopTimer("LearnItems")
+    return
+  end
+  while toLearn[learnNext] do
+    local place = toLearn[learnNext]
+    learnNext = learnNext + 1
+    local bag, slot = math.floor(place / 100), place % 100
+    local id = ItemRack.GetID(bag, slot)
+    if id ~= 0 and needsLearning(id) and IsEquippableItem(ItemRack.GetIRString(id, true)) then
+      ItemRack.PlayerCanWear(1, bag, slot)
+      if ItemRackSettings.HideTradables == "ON" then ItemRack.IsSoulbound(bag, slot) end
+      return
+    end
+  end
+  ItemRack.StopTimer("LearnItems")
+end
+
 -- cache of where each worn and carried equippable item is
 function ItemRack.PopulateKnownItems()
   local known = ItemRack.KnownItems
   wipe(known)
+  wipe(toLearn)
+  learnNext = 1
+  if not ItemRack.InCombat() then ItemRack.LearnPending = nil end
   local getid = ItemRack.GetID
   for i = 0, 19 do
     local id = getid(i)
@@ -1176,14 +1242,12 @@ function ItemRack.PopulateKnownItems()
       local id = getid(i, j)
       if id ~= 0 and IsEquippableItem(ItemRack.GetIRString(id, true)) then
         known[id] = i * 100 + j
-        -- learn its tooltip now, so the menu can still filter it in combat
-        if (wearCache[id] == nil or boundCache[id] == nil) and not ItemRack.InCombat() then
-          pcall(ItemRack.PlayerCanWear, 1, i, j)
-          pcall(ItemRack.IsSoulbound, i, j)
-        end
+        -- learn its tooltip soon, so the menu can still filter it in combat
+        if needsLearning(id) then toLearn[#toLearn + 1] = i * 100 + j end
       end
     end
   end
+  if toLearn[1] then ItemRack.QueueTimer("LearnItems") end
 end
 
 -- Equipping one item ------------------------------------------------------------------

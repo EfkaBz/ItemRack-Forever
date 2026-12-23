@@ -514,7 +514,7 @@ function ItemRack.AnchorTooltip(owner)
   end
 end
 
--- tooltip of a worn slot (refreshed every second while on cooldown)
+-- tooltip of a worn slot (refreshed while on cooldown)
 function ItemRack.InventoryTooltip(self)
   if ItemRackSettings.ShowTooltips ~= "ON" then return end
   local id = self:GetID()
@@ -583,14 +583,14 @@ function ItemRack.TooltipUpdate()
     ItemRack.ClearTooltip()
     return
   end
-  local cooldown
+  local cooldown, duration
   ItemRack.AnchorTooltip(owner)
   if ItemRack.TooltipType == "BAG" then
     GameTooltip:SetBagItem(ItemRack.TooltipBag, ItemRack.TooltipSlot)
-    cooldown = ItemRack.ReadCooldown(GetContainerItemCooldown(ItemRack.TooltipBag, ItemRack.TooltipSlot))
+    cooldown, duration = ItemRack.ReadCooldown(GetContainerItemCooldown(ItemRack.TooltipBag, ItemRack.TooltipSlot))
   else
     GameTooltip:SetInventoryItem("player", ItemRack.TooltipSlot)
-    cooldown = ItemRack.ReadCooldown(GetInventoryItemCooldown("player", ItemRack.TooltipSlot))
+    cooldown, duration = ItemRack.ReadCooldown(GetInventoryItemCooldown("player", ItemRack.TooltipSlot))
   end
   ItemRack.ShrinkTooltip(owner)
   if ItemRack.TooltipType == "INVENTORY" and ItemRack.TooltipBag then
@@ -600,6 +600,9 @@ function ItemRack.TooltipUpdate()
   if cooldown == 0 then -- nothing to count down: no need to refresh
     ItemRack.StopTimer("TooltipUpdate")
     ItemRack.TooltipType = nil
+  elseif cooldown + duration - GetTime() > 15 then
+    -- redrawing a tooltip runs every tooltip addon: not each second on a long cooldown
+    ItemRack.StartTimer("TooltipUpdate", 5)
   end
 end
 
