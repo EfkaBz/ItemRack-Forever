@@ -532,6 +532,7 @@ end
 function ItemRack.OnLeavingCombatOrDeath()
   ItemRack.inCombat = InCombatLockdown()
   if ItemRack.LearnPending then ItemRack.QueueTimer("LearnKnownItems") end
+  if ItemRack.EventsMissed then ItemRack.QueueTimer("EventsRecheck") end
   if ItemRack.NowCasting then return end
   ItemRack.ProcessCombatQueue()
 end
@@ -545,9 +546,15 @@ function ItemRack.ProcessCombatQueue()
       combat[i] = queue[i]
       queue[i] = nil
     end
-    ItemRackUser.Sets["~CombatQueue"].oldset = ItemRack.CombatSet
+    -- the set asked for in combat; only single items were queued: the set stays the same one
+    local after = ItemRack.CombatSet
+    if after == nil then after = ItemRackUser.CurrentSet end
+    ItemRackUser.Sets["~CombatQueue"].oldset = after or nil
+    ItemRack.CombatSet = nil
     ItemRack.UpdateCombatQueue()
     ItemRack.EquipSet("~CombatQueue")
+  elseif not ItemRack.InCombat() and not next(ItemRack.CombatQueue) then
+    ItemRack.CombatSet = nil -- nothing left to wait for
   end
 
   -- sets deferred while casting: pick the wait list back up here

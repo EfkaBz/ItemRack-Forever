@@ -60,6 +60,39 @@ ItemRack.DefaultEvents = {
   ["Nefarian's Lair"] = { Type = "Zone", Unequip = 1, Zones = { ["Nefarian's Lair"] = 1 } },
 }
 
+-- The default events name zones, buffs and forms in English: these IDs give the names the
+-- game shows in its own language. Names typed by the player are compared as they are.
+local ZONE_IDS = {
+  ["Alterac Valley"] = 2597, ["Arathi Basin"] = 3358, ["Warsong Gulch"] = 3277, ["Eye of the Storm"] = 3820,
+  ["Ruins of Lordaeron"] = 3968, ["Blade's Edge Arena"] = 3702, ["Nagrand Arena"] = 3698,
+  ["Ironforge"] = 1537, ["Stormwind City"] = 1519, ["Darnassus"] = 1657, ["The Exodar"] = 3557,
+  ["Orgrimmar"] = 1637, ["Thunder Bluff"] = 1638, ["Silvermoon City"] = 3487, ["Undercity"] = 1497,
+  ["Shattrath City"] = 3703, ["Dalaran"] = 4395,
+}
+local SPELL_IDS = { ["Drink"] = 430, ["Evocation"] = 12051, ["Moonkin Form"] = 24858, ["Tree of Life"] = 33891 }
+
+local englishZone -- the game's zone name -> the English one
+local function zoneListed(zones, name)
+  if not name or name == "" then return end
+  if not englishZone then
+    englishZone = {}
+    for english, id in pairs(ZONE_IDS) do
+      local ok, localName = pcall(function() return C_Map.GetAreaInfo(id) end)
+      if ok and localName and localName ~= "" then englishZone[localName] = english end
+    end
+  end
+  return zones[name] or (englishZone[name] and zones[englishZone[name]])
+end
+
+-- the game's own name of a buff or form the default events know in English (nil otherwise)
+local function localSpell(name)
+  local id = SPELL_IDS[name]
+  if not id then return end
+  local get = C_Spell and C_Spell.GetSpellName or GetSpellInfo
+  local ok, localName = pcall(get, id)
+  if ok and localName ~= name then return localName end
+end
+
 local processing = CreateFrame("Frame", "ItemRackEventProcessingFrame")
 
 -- resetDefault: (re)load the default events; resetAll: wipe every event first
@@ -135,6 +168,7 @@ function ItemRack.InitEvents()
   ItemRack.LoadEvents()
   ItemRack.CreateTimer("EventsBuffTimer", ItemRack.ProcessBuffEvent, .15)
   ItemRack.CreateTimer("EventsZoneTimer", ItemRack.ProcessZoneEvent, .16)
+  ItemRack.CreateTimer("EventsRecheck", ItemRack.RecheckEvents, .5)
   ItemRack.CreateTimer("CheckForMountedEvents", ItemRack.CheckForMountedEvents, .5, 1)
   ItemRack.RegisterEvents()
 end
@@ -253,14 +287,53 @@ end
 
 function ItemRack.GetStanceNumber(name)
   if tonumber(name) then return tonumber(name) end
+  local localName = localSpell(name)
   for i = 1, GetNumShapeshiftForms() do
-    if name == select(2, GetShapeshiftFormInfo(i)) then return i end
+    local _, form, _, spellID = GetShapeshiftFormInfo(i)
+    if form ~= nil and (form == name or form == localName) then return i end
+    if spellID and spellID == SPELL_IDS[name] then return i end
   end
+end
+
+-- is the set on, counting what the combat queue is about to change? (a slot with an auto
+-- queue changes on its own: only what it wears counts)
+local function willBeOn(setname)
+  local set = ItemRackUser.Sets[setname]
+  if not set then return end
+  local auto = ItemRackUser.EnableQueues == "ON" and ItemRack.GetQueuesEnabled() or {}
+  for i, id in pairs(set.equip) do
+    local item = ItemRack.CombatQueue[i]
+    if item == nil or auto[i] then item = ItemRack.GetID(i) end
+    if not ItemRack.SameID(id, item) then return false end
+  end
+  return true
+end
+
+-- should an event put its set on? Not when all it lacks are items not carried, already said
+local function needsEquip(setname)
+  if not ItemRackUser.Sets[setname] or willBeOn(setname) then return false end
+  return not (ItemRack.MissingTold[setname] and not next(ItemRack.CombatQueue) and ItemRack.OnlyMissingItems(setname))
+end
+
+-- buffs (and forms) can't be read in combat: what was missed is looked at again after it
+function ItemRack.RecheckEvents()
+  if not ItemRack.EventsMissed or InCombatLockdown() then return end -- (the end of combat starts it again)
+  if ItemRack.InCombat() or ItemRack.NowCasting or ItemRack.SetSwapping or ItemRack.AnythingLocked() then
+    ItemRack.StartTimer("EventsRecheck")
+    return
+  end
+  ItemRack.EventsMissed = nil
+  if ItemRackUser.EnableEvents == "OFF" then return end
+  ItemRack.ProcessStanceEvent()
+  ItemRack.ProcessBuffEvent()
 end
 
 function ItemRack.ProcessStanceEvent()
   local current = GetShapeshiftForm()
-  if ItemRack.IsSecret(current) then return end -- can't compare it: leave the sets alone
+  if ItemRack.IsSecret(current) then -- can't compare it: leave the sets alone for now
+    ItemRack.EventsMissed = true
+    return
+  end
   local toEquip, toUnequip = {}, {}
   for name in pairs(ItemRackUser.Events.Enabled) do
     local ev = ItemRackEvents[name]
@@ -269,9 +342,9 @@ function ItemRack.ProcessStanceEvent()
       local setname = ItemRackUser.Events.Set[name]
       -- an unknown form name (form data not loaded yet) is not "left the stance"
       if stance and setname then
-        if stance == current and not ItemRack.IsSetEquipped(setname) then
+        if stance == current and needsEquip(setname) then
           table.insert(toEquip, setname)
-        elseif stance ~= current and ev.Unequip and ItemRack.IsSetEquipped(setname) then
+        elseif stance ~= current and ev.Unequip and willBeOn(setname) then
           table.insert(toUnequip, setname)
         end
       end
@@ -300,10 +373,10 @@ function ItemRack.ProcessZoneEvent()
     local setname = ItemRackUser.Events.Set[name]
     if ev and ev.Type == "Zone" and setname then
       local zones = ev.Zones or {}
-      local inZone = zones[zone] or zones[subzone] or (ev.AnyPVP and inPVP())
-      if inZone and not ItemRack.IsSetEquipped(setname) then
+      local inZone = zoneListed(zones, zone) or zoneListed(zones, subzone) or (ev.AnyPVP and inPVP())
+      if inZone and needsEquip(setname) then
         table.insert(toEquip, setname)
-      elseif not inZone and ev.Unequip and ItemRack.IsSetEquipped(setname) then
+      elseif not inZone and ev.Unequip and willBeOn(setname) then
         table.insert(toUnequip, setname)
       end
     end
@@ -334,13 +407,16 @@ function ItemRack.ProcessBuffEvent()
         known = buff ~= nil
       else
         known, buff = ItemRack.FindBuff(ev.Buff) -- unreadable in combat on Forever
+        local localName = known and not buff and localSpell(ev.Buff)
+        if localName then known, buff = ItemRack.FindBuff(localName) end
       end
       local setname = ItemRackUser.Events.Set[name]
-      if setname and known then
-        local on = ItemRack.IsSetEquipped(setname)
-        if buff and not on then
+      if not known then
+        ItemRack.EventsMissed = true
+      elseif setname then
+        if buff and needsEquip(setname) then
           table.insert(toEquip, setname)
-        elseif not buff and on and ev.Unequip then
+        elseif not buff and ev.Unequip and willBeOn(setname) then
           table.insert(toUnequip, setname)
         end
       end

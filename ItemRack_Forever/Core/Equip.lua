@@ -11,6 +11,7 @@ ItemRack.AbortSwap = nil -- 1 = no room, 2 = item on cursor, 3 = spell targeting
 ItemRack.AbortReasons = {
   L["Not enough room."], L["Something is on the cursor."], L["In spell targeting mode."], L["Another swap is in progress."],
 }
+ItemRack.MissingTold = {} -- sets whose missing items were already named in the chat
 ItemRack.SetsWaiting = {} -- { {setname, func}, ... } run once the current swap ends
 
 -- gems unique-equipped: items carrying them swap last, after the old ones are off
@@ -54,11 +55,49 @@ end
 
 local function isInternal(setname) return string.match(setname, "^~") ~= nil end
 
+-- another set was asked for since, for some of the same slots: the late passes of this one
+-- (timers) must not put it back on
+local function superseded(setname)
+  local wanted = ItemRack.WantedSet
+  if not wanted or wanted == setname then return false end
+  if wanted == "~Unequip" then return true end
+  local mine, other = ItemRackUser.Sets[setname], ItemRackUser.Sets[wanted]
+  if not mine then return true end
+  for i in pairs(mine.equip) do
+    if other and other.equip[i] ~= nil then return true end
+  end
+  return false
+end
+
+local function forgetRetries(setname)
+  ItemRack.SwapPending = nil
+  ItemRack.EndSwapWaits = 0
+  if ItemRack.SetSwapRetrying == setname then
+    ItemRack.SetSwapRetryCount = 0
+    ItemRack.SetSwapRetrying = nil
+  end
+end
+
+-- true when all that keeps the set from being on is items that aren't carried
+function ItemRack.OnlyMissingItems(setname)
+  local missing = false
+  for i, id in pairs(ItemRackUser.Sets[setname].equip) do
+    if not ItemRack.SameID(id, ItemRack.GetID(i)) then
+      if id == 0 then return false end
+      local inv, bag = ItemRack.FindItem(id)
+      if inv or bag then return false end
+      missing = true
+    end
+  end
+  return missing
+end
+
 function ItemRack.EquipSet(setname)
   if not setname or not ItemRackUser.Sets[setname] then
     ItemRack.Print(L["Set \"%s\" doesn't exist."]:format(tostring(setname)))
     return
   end
+  if setname ~= "~CombatQueue" then ItemRack.WantedSet = setname end
   if ItemRack.NowCasting or ItemRack.AnythingLocked() then
     -- a swap is in progress: wait for it
     ItemRack.AddSetToSetsWaiting(setname, ItemRack.EquipSet)
@@ -77,20 +116,40 @@ function ItemRack.EquipSet(setname)
     end
   end
 
+  local isRetry = ItemRack.SetSwapRetrying == setname and (ItemRack.SetSwapRetryCount or 0) > 0
   local swap = ItemRack.SwapList
   wipe(swap)
-  local couldntFind
+  local couldntFind, unqueued
   for i in pairs(set.equip) do
-    if ItemRack.GetID(i) ~= set.equip[i] then -- not worn (exact match)
+    local worn = ItemRack.GetID(i) == set.equip[i]
+    if not worn then -- (exact match)
       local inv, bag = ItemRack.FindItem(set.equip[i])
       if not inv and not bag then
         couldntFind = (couldntFind or L["Could not find:"]) .. " [" .. tostring(ItemRack.GetInfoByID(set.equip[i])) .. "]"
       elseif inv ~= i then
         swap[i] = set.equip[i]
+      else
+        worn = true
       end
     end
+    -- already on: what an earlier choice left in the combat queue must not replace it
+    if worn and ItemRack.CombatQueue[i] ~= nil then
+      ItemRack.CombatQueue[i] = nil
+      unqueued = true
+    end
   end
-  ItemRack.Print(couldntFind)
+  if unqueued then ItemRack.UpdateCombatQueue() end
+  if not isRetry then ItemRack.Print(couldntFind) end
+  ItemRack.MissingTold[setname] = couldntFind and true or nil
+
+  -- the set to show as the current one once the combat queue is through
+  if ItemRack.InCombat() or ItemRack.IsPlayerReallyDead() then
+    if isInternal(setname) then
+      ItemRack.CombatSet = set.oldset or false
+    else
+      ItemRack.CombatSet = setname
+    end
+  end
 
   if not next(swap) then
     ItemRack.EndSetSwap(setname) -- already equipped
@@ -100,7 +159,6 @@ function ItemRack.EquipSet(setname)
   -- set.old remembers what the set replaced, for Unequip and Toggle. On a retry of the
   -- same set some slots already hold the new items: keep the first attempt's records.
   set.old = set.old or {}
-  local isRetry = ItemRack.SetSwapRetrying == setname and (ItemRack.SetSwapRetryCount or 0) > 0
   if not isRetry then wipe(set.old) end
   if not isInternal(setname) then
     set.oldset = ItemRackUser.CurrentSet
@@ -118,10 +176,7 @@ function ItemRack.EquipSet(setname)
       swap[i] = nil
       queued = true
     end
-    if queued then
-      ItemRack.CombatSet = setname
-      ItemRack.UpdateCombatQueue()
-    end
+    if queued then ItemRack.UpdateCombatQueue() end
   end
   if not next(swap) then return end
 
@@ -299,17 +354,22 @@ function ItemRack.EndSetSwap(setname)
       -- an item still on its way: look again once it has landed, before deciding
       if not ItemRack.IsSetEquipped(setname) and ItemRack.AnythingLocked() and (ItemRack.EndSwapWaits or 0) < 15 then
         ItemRack.EndSwapWaits = (ItemRack.EndSwapWaits or 0) + 1
-        C_Timer.After(0.2, function() ItemRack.EndSetSwap(setname) end)
+        C_Timer.After(0.2, function()
+          if superseded(setname) then forgetRetries(setname) else ItemRack.EndSetSwap(setname) end
+        end)
         return
       end
       ItemRack.EndSwapWaits = 0
-      if not ItemRack.IsSetEquipped(setname) and not ItemRack.AnythingLocked() then
-        local retryCount = ItemRack.SetSwapRetryCount or 0
+      -- (trying again doesn't help when only items that aren't carried are missing)
+      if not ItemRack.IsSetEquipped(setname) and not ItemRack.AnythingLocked() and not ItemRack.OnlyMissingItems(setname) then
+        local retryCount = ItemRack.SetSwapRetrying == setname and ItemRack.SetSwapRetryCount or 0
         if retryCount < 3 then
           ItemRack.SetSwapRetryCount = retryCount + 1
           ItemRack.SetSwapRetrying = setname
           C_Timer.After(0.3, function()
-            if not ItemRack.IsSetEquipped(setname) then
+            if superseded(setname) then
+              forgetRetries(setname)
+            elseif not ItemRack.IsSetEquipped(setname) then
               ItemRack.EquipSet(setname)
             else
               ItemRack.SetSwapRetryCount = 0
@@ -338,6 +398,8 @@ function ItemRack.EndSetSwap(setname)
         ItemRackUser.CurrentSet = oldset
         ItemRackUser.Sets[setname].oldset = nil
         ItemRack.UpdateCurrentSet(oldset)
+        -- once everything has landed: is that set really on?
+        C_Timer.After(0.7, function() ItemRack.UpdateCurrentSet() end)
       else
         C_Timer.After(0.5, function()
           ItemRackUser.CurrentSet = findEquippedSet()
@@ -409,6 +471,7 @@ end
 function ItemRack.UnequipSet(setname)
   local set = setname and ItemRackUser.Sets[setname]
   if set and set.old then
+    ItemRack.WantedSet = "~Unequip"
     if ItemRack.AnythingLocked() then
       ItemRack.AddSetToSetsWaiting(setname, ItemRack.UnequipSet)
       return
