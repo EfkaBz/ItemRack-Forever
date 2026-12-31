@@ -2411,6 +2411,8 @@ local function build()
   named(close, "ItemRackOptClose")
   close:SetSize(16, 16)
   close:SetPoint("TOPRIGHT", -6, -6)
+  local bug = ItemRack.BugButton(f)
+  bug:SetPoint("RIGHT", close, "LEFT", 0, 0)
 
   local tab1 = makeTab(f, 1, L["Config"])
   tab1:SetPoint("TOPRIGHT", -52, -6)

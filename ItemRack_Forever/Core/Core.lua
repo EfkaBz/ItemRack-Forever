@@ -1601,6 +1601,8 @@ function ItemRack.SlashHandler(arg1)
   local versionArg = string.match(arg1, "^version%s*(%a*)$")
   if versionArg then
     ItemRack.VersionCommand(versionArg)
+  elseif arg1 == "bug" then
+    ItemRack.ReportBug()
   elseif arg1 == "reset" then
     ItemRack.ResetButtons()
   elseif arg1 == "reset everything" then
@@ -1641,6 +1643,7 @@ function ItemRack.SlashHandler(arg1)
     ItemRack.Print(L["/itemrack spec 1|2 : switches spec."])
     ItemRack.Print(L["/itemrack lock/unlock : locks/unlocks the buttons."])
     ItemRack.Print(L["/itemrack version [on|off] : version and new version alert."])
+    ItemRack.Print("/itemrack bug : " .. ItemRack.BugText("report"))
     ItemRack.Print(L["/itemrack reset : removes the buttons and resets their settings."])
     ItemRack.Print(L["/itemrack reset everything : wipes ItemRack to its default state."])
   end
